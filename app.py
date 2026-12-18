@@ -30,6 +30,13 @@ db_url = os.environ.get("DATABASE_URL")
 if not db_url:
     raise RuntimeError("DATABASE_URL is not set")
 
+# SQLAlchemy 2.1 から "postgresql://" の既定のドライバが psycopg (v3) になった。
+# requirements.txt は psycopg2-binary なので，ドライバを psycopg2 と明示する
+for prefix in ("postgres://", "postgresql://"):
+    if db_url.startswith(prefix):
+        db_url = "postgresql+psycopg2://" + db_url[len(prefix):]
+        break
+
 app.config["SQLALCHEMY_DATABASE_URI"] = db_url
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
