@@ -16,6 +16,7 @@ from flask import Flask, request, render_template_string, redirect, url_for, jso
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import func
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 from dotenv import load_dotenv
 from collections import OrderedDict
 import os
@@ -55,9 +56,23 @@ GRADES = [
 GRADE_NAMES = [g[0] for g in GRADES]
 
 
+# 表示の桁（有効数字）: 指の間隔 0.1 cm（処理部の検量線の表が 0.1 cm 刻み）,
+# 果重 1 g（指の間隔から推定した値で, 推定の誤差は約 2.6 g）, 温度 1 °C（処理部が整数に丸めて送る）
+DIGITS = {"distance": 1, "mass": 0, "temp": 0}
+
+
+def round_half_up(v, nd):
+    """四捨五入（Python の round は偶数丸めなので使わない）."""
+    if v is None:
+        return None
+    return float(Decimal(str(v)).quantize(Decimal(1).scaleb(-nd), rounding=ROUND_HALF_UP))
+
+
 def get_size_class(mass):
+    """規格は表示と同じ 1 g 単位に丸めた果重で判定する（表の果重と規格が食い違わないように）."""
     if mass is None:
         return None
+    mass = round_half_up(mass, DIGITS["mass"])
     for name, lo, hi in GRADES:
         if (lo is None or mass >= lo) and (hi is None or mass < hi):
             return name
@@ -139,8 +154,12 @@ def avg(values):
     return sum(values) / len(values) if values else None
 
 
-def fmt1(v, unit=""):
-    return "–" if v is None else f"{v:.1f}{unit}"
+def fmt(v, key):
+    """DIGITS の桁で四捨五入して表示する."""
+    if v is None:
+        return "–"
+    nd = DIGITS[key]
+    return f"{round_half_up(v, nd):.{nd}f}"
 
 
 def date_labels(dt):
@@ -258,7 +277,7 @@ def index():
         state_json=json.dumps(latest_state()),
         last_received=(f"{last_dt.month}/{last_dt.day} {last_dt.strftime('%H:%M')}" if last_dt else "–"),
         grade_ranges={n: grade_range_label(n) for n in GRADE_NAMES},
-        fmt1=fmt1,
+        fmt=fmt,
     )
 
 
@@ -529,11 +548,11 @@ PAGE = r"""
       <div class="tile"><div><div class="label">収穫数</div>
         <div class="value">{{ summary.count }}<span class="unit">件</span></div></div></div>
       <div class="tile"><div><div class="label">平均果重</div>
-        <div class="value">{{ fmt1(summary.avg_mass) }}<span class="unit">g</span></div></div></div>
+        <div class="value">{{ fmt(summary.avg_mass, 'mass') }}<span class="unit">g</span></div></div></div>
       <div class="tile"><div><div class="label">平均の指の間隔（果径）</div>
-        <div class="value">{{ fmt1(summary.avg_distance) }}<span class="unit">cm</span></div></div></div>
+        <div class="value">{{ fmt(summary.avg_distance, 'distance') }}<span class="unit">cm</span></div></div></div>
       <div class="tile"><div><div class="label">平均温度</div>
-        <div class="value">{{ fmt1(summary.avg_temp) }}<span class="unit">°C</span></div></div>
+        <div class="value">{{ fmt(summary.avg_temp, 'temp') }}<span class="unit">°C</span></div></div>
         <canvas id="tempSpark" aria-label="温度の推移" role="img"></canvas></div>
     </section>
 
@@ -563,10 +582,10 @@ PAGE = r"""
               {% else %}
                 <tr>
                   <td class="l">{{ r.time }}</td>
-                  <td>{{ fmt1(r.distance) }}</td>
-                  <td>{{ fmt1(r.mass) }}</td>
+                  <td>{{ fmt(r.distance, 'distance') }}</td>
+                  <td>{{ fmt(r.mass, 'mass') }}</td>
                   <td class="c">{% if r.grade %}<span class="badge g-{{ r.grade }}" title="{{ grade_ranges[r.grade] }}">{{ r.grade }}</span>{% else %}–{% endif %}</td>
-                  <td>{{ fmt1(r.temp) }}</td>
+                  <td>{{ fmt(r.temp, 'temp') }}</td>
                   <td class="c">
                     <form method="post" action="/delete" style="display:inline" onsubmit="return confirm('この記録を削除しますか？');">
                       <input type="hidden" name="id" value="{{ r.id }}">
@@ -659,7 +678,7 @@ if (chart && window.Chart) {
       maintainAspectRatio: false, animation: false,
       plugins: { legend: { display: false },
         tooltip: { callbacks: {
-          label: (it) => (it.raw.t ? it.raw.t + "  " : "") + it.raw.x.toFixed(1) + " cm, " + it.raw.y.toFixed(1) + " g" } } },
+          label: (it) => (it.raw.t ? it.raw.t + "  " : "") + it.raw.x.toFixed(1) + " cm, " + Math.round(it.raw.y) + " g" } } },
       scales: {
         x: { ...axis("指の間隔 [cm]"), suggestedMin: 2, suggestedMax: 5 },
         y: { ...axis("果重 [g]"), suggestedMin: 0, suggestedMax: 35 },
